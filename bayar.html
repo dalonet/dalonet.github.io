@@ -226,6 +226,8 @@ footer .dot{opacity:.5;margin:0 6px}
     <div class="row"><span>ID Pelanggan</span><strong id="showId"></strong></div>
     <div class="row"><span>Nama Pelanggan</span><strong id="showName"></strong></div>
     <div class="row"><span>Paket Langganan</span><strong><span id="showType"></span> <span id="showPackage"></span></strong></div>
+    <div class="row"><span>Skema Pembayaran</span><strong id="showScheme"></strong></div>
+    <div class="row"><span>Jatuh Tempo</span><strong id="showDueDate"></strong></div>
     <div class="row"><span>Status Pembayaran</span><strong id="showStatus"></strong></div>
     <div class="row"><span>ID Tagihan</span><strong id="showBillId"></strong></div>
 
@@ -318,7 +320,9 @@ async function getCustomer(customerId) {
     type: customer.type,
     amount: amount,
     status: customer.status || "Belum ada status",
-    billId: customer.billId
+    billId: customer.billId,
+    scheme: customer.scheme,
+    dueDate: customer.dueDate
   };
 }
 
@@ -351,6 +355,10 @@ function makeDynamicQris(staticPayload, amount) {
   body = body.slice(0, insertAt) + tlv("54", String(amount)) + body.slice(insertAt);
   const withCrcTag = body + "6304";
   return withCrcTag + crc16ccitt(withCrcTag);
+}
+function formatJatuhTempo(v){
+  const n = parseInt(String(v ?? "").replace(/\D/g, ""), 10);
+  return n >= 1 && n <= 31 ? "Tanggal " + n + " tiap bulan" : "-";
 }
 const rupiah = n => new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(n);
 const $ = id => document.getElementById(id);
@@ -390,6 +398,8 @@ $("checkBtn").addEventListener("click", async () => {
     $("showPackage").textContent = customer.package || "-";
     $("showType").textContent = customer.type || "-";
     $("showBillId").textContent = customer.billId || "-";
+    $("showScheme").textContent = customer.scheme || "-";
+    $("showDueDate").textContent = formatJatuhTempo(customer.dueDate);
     $("showAmount").textContent = rupiah(customer.amount);
     $("qrAmount").textContent = rupiah(customer.amount);
 
@@ -412,6 +422,7 @@ $("checkBtn").addEventListener("click", async () => {
       // Pelanggan sudah lunas
       statusElement.classList.add("status-lunas");
       $("showAmount").textContent = "-";
+      $("showBillId").textContent = "-";
       qrBlock.classList.add("hidden");
       paymentNotice.classList.add("hidden");
 

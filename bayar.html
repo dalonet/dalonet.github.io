@@ -451,7 +451,7 @@ function formatJatuhTempo(v){
   const n = parseInt(String(v == null ? "" : v).replace(/\D/g, ""), 10);
   return n >= 1 && n <= 31 ? "Tanggal " + n + " tiap bulan" : "-";
 }
-const rupiah = n => new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(n);
+const rupiah = n => "Rp\u00a0" + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const $ = id => document.getElementById(id);
 const clearEl = el => { while (el.firstChild) el.removeChild(el.firstChild); };
 

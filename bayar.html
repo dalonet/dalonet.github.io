@@ -448,11 +448,12 @@ function makeDynamicQris(staticPayload, amount) {
   return withCrcTag + crc16ccitt(withCrcTag);
 }
 function formatJatuhTempo(v){
-  const n = parseInt(String(v ?? "").replace(/\D/g, ""), 10);
+  const n = parseInt(String(v == null ? "" : v).replace(/\D/g, ""), 10);
   return n >= 1 && n <= 31 ? "Tanggal " + n + " tiap bulan" : "-";
 }
 const rupiah = n => new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(n);
 const $ = id => document.getElementById(id);
+const clearEl = el => { while (el.firstChild) el.removeChild(el.firstChild); };
 
 // Tombol hijau "Cek Status" = ambil ulang data dengan ID yang sama
 $("refreshBtn").addEventListener("click", () => $("checkBtn").click());
@@ -460,7 +461,7 @@ $("refreshBtn").addEventListener("click", () => $("checkBtn").click());
 $("checkBtn").addEventListener("click", async () => {
   $("message").textContent = "";
   $("result").classList.add("hidden");
-  $("qr").replaceChildren();
+  clearEl($("qr"));
 
   const id = $("customerId").value.trim();
 
@@ -511,7 +512,7 @@ $("checkBtn").addEventListener("click", async () => {
     const paymentNotice = $("payHelp");
 
     // Membersihkan QRIS sebelumnya
-    $("qr").replaceChildren();
+    clearEl($("qr"));
 
     if (normalizedStatus === "lunas") {
       // Pelanggan sudah lunas

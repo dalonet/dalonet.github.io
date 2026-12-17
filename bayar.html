@@ -271,31 +271,121 @@ footer .dot{opacity:.5;margin:0 6px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script>
-/* ===== DATA & LOGIKA TIDAK DIUBAH (hanya ditambah tombol cek status) ===== */
+/* ===== DALONET: skrip tagihan (versi anti-lambat) =====
+   Logika QRIS dan tampilan tagihan TIDAK diubah. Yang ditambah:
+   timeout, coba ulang otomatis, cadangan JSONP, muat library QR di latar belakang,
+   dan pemanasan Apps Script. */
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzk1oCRJq1dSGqjlWgGVsZ0T5zLf7dTZ0yvAoF7a8ACVWCtfakeS9jc_qNmmGGSM3PxRg/exec";
 
-// Membaca data pelanggan dari Google Spreadsheet
-async function getCustomer(customerId) {
-  const response = await fetch(
-    APPS_SCRIPT_URL + "?id=" + encodeURIComponent(customerId),
-    {
-      cache: "no-store"
-    }
-  );
+const FETCH_TIMEOUT_MS = 12000;
+const JSONP_TIMEOUT_MS = 10000;
+const MAX_ATTEMPTS = 3;
+// Ubah ke false jika doGet() di Apps Script belum mendukung parameter "callback"
+const USE_JSONP_FALLBACK = true;
 
-  if (!response.ok) {
-    throw new Error("Tidak dapat mengambil data pelanggan.");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Pemanasan: bangunkan Apps Script selagi pelanggan mengetik ID (hasilnya diabaikan)
+try {
+  fetch(APPS_SCRIPT_URL + "?ping=1", { mode: "no-cors", cache: "no-store" }).catch(() => {});
+} catch (_) {}
+
+// Library QR dimuat di latar belakang, tidak menahan tombol.
+// Utama: file lokal lib/qrcode.min.js (di GitHub). Cadangan: CDN.
+let qrLibPromise = null;
+function loadQrScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => typeof QRCode !== "undefined" ? resolve() : reject(new Error("QRCode tidak ditemukan"));
+    s.onerror = () => { s.remove(); reject(new Error("gagal memuat " + src)); };
+    document.head.appendChild(s);
+  });
+}
+function loadQrLib() {
+  if (typeof QRCode !== "undefined") return Promise.resolve();
+  if (!qrLibPromise) {
+    qrLibPromise = loadQrScript("lib/qrcode.min.js")
+      .catch(() => loadQrScript("https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"))
+      .catch(() => {
+        qrLibPromise = null;
+        throw new Error("Library QR tidak berhasil dimuat. Periksa koneksi internet.");
+      });
   }
+  return qrLibPromise;
+}
+loadQrLib().catch(() => {});
 
-  const result = await response.json();
+// fetch biasa dengan batas waktu
+async function fetchJson(url) {
+  const ctrl = window.AbortController ? new AbortController() : null;
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (ctrl) ctrl.abort();
+      reject(new Error("timeout"));
+    }, FETCH_TIMEOUT_MS);
+  });
+  const request = fetch(url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+    .then(res => {
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.text();
+    })
+    .then(text => {
+      try { return JSON.parse(text); }
+      catch (_) { throw new Error("Respons server bukan JSON."); }
+    });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-  if (!result.success) {
-    if (result.message === "ID pelanggan tidak ditemukan.") {
+// Cadangan: JSONP lewat tag <script>, tidak kena aturan CORS/redirect
+function fetchJsonp(url) {
+  return new Promise((resolve, reject) => {
+    const cb = "__dalo_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+    const s = document.createElement("script");
+    let timer;
+    const cleanup = () => {
+      clearTimeout(timer);
+      delete window[cb];
+      s.remove();
+    };
+    timer = setTimeout(() => { cleanup(); reject(new Error("timeout")); }, JSONP_TIMEOUT_MS);
+    window[cb] = data => { cleanup(); resolve(data); };
+    s.onerror = () => { cleanup(); reject(new Error("jsonp gagal")); };
+    s.src = url + "&callback=" + cb;
+    document.head.appendChild(s);
+  });
+}
+
+// Coba maksimal 3x: fetch, fetch, lalu JSONP
+async function requestCustomer(id, onAttempt) {
+  const url = APPS_SCRIPT_URL + "?id=" + encodeURIComponent(id);
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (onAttempt) onAttempt(attempt);
+    try {
+      const useJsonp = USE_JSONP_FALLBACK && attempt === MAX_ATTEMPTS;
+      return useJsonp ? await fetchJsonp(url) : await fetchJson(url);
+    } catch (_) {
+      if (attempt < MAX_ATTEMPTS) await sleep(700 * attempt);
+    }
+  }
+  throw new Error("Koneksi ke server lambat atau terputus. Silakan tekan tombol sekali lagi.");
+}
+
+// Membaca data pelanggan dari Google Spreadsheet
+async function getCustomer(customerId, onAttempt) {
+  const result = await requestCustomer(customerId, onAttempt);
+
+  if (!result || !result.success) {
+    if (result && result.message === "ID pelanggan tidak ditemukan.") {
       return null;
     }
-
     throw new Error(
-      result.message || "Gagal mengambil data pelanggan."
+      (result && result.message) || "Gagal mengambil data pelanggan."
     );
   }
 
@@ -326,6 +416,7 @@ async function getCustomer(customerId) {
   };
 }
 
+/* ===== QRIS: TIDAK DIUBAH ===== */
 const STATIC_QRIS = "00020101021126570011ID.DANA.WWW011893600915347475729702094747572970303UMI51440014ID.CO.QRIS.WWW0215ID10210679698860303UMI5204737253033605802ID5907DALONET6015Kab. Tanjung Ja6105367616304A4A7";
 
 function crc16ccitt(text) {
@@ -383,7 +474,11 @@ $("checkBtn").addEventListener("click", async () => {
   button.textContent = "Memuat Tagihan...";
 
   try {
-    const customer = await getCustomer(id);
+    const customer = await getCustomer(id, n => {
+      button.textContent = n > 1
+        ? "Mencoba lagi (" + n + "/" + MAX_ATTEMPTS + ")..."
+        : "Memuat Tagihan...";
+    });
 
     if (!customer) {
       $("message").textContent =
@@ -434,10 +529,8 @@ $("checkBtn").addEventListener("click", async () => {
       qrBlock.classList.remove("hidden");
       paymentNotice.classList.remove("hidden");
 
-      // Membuat QRIS hanya untuk pelanggan belum lunas
-      if (typeof QRCode === "undefined") {
-        throw new Error("Library QR tidak berhasil dimuat.");
-      }
+      // Pastikan library QR sudah siap (biasanya sudah termuat di latar belakang)
+      await loadQrLib();
 
       const payload = makeDynamicQris(
         STATIC_QRIS,
